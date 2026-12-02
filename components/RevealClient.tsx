@@ -56,10 +56,10 @@ export default function RevealClient() {
   }
 
   const v = load.view;
-  return revealed ? (
-    <Revealed view={v} token={token} onHide={() => setRevealed(false)} />
-  ) : (
-    <Sealed view={v} onOpen={open} />
+  return (
+    <div data-theme={v.theme} className="themed">
+      {revealed ? <Revealed view={v} token={token} onHide={() => setRevealed(false)} /> : <Sealed view={v} onOpen={open} />}
+    </div>
   );
 }
 
@@ -67,7 +67,7 @@ function SealBrokenBanner({ view }: { view: RevealView }) {
   if (!view.sealBroken) return null;
   return (
     <p role="alert" className="bg-gold px-5 py-3 text-center text-sm font-medium text-evergreen">
-      Heads up: the admin opened the full list on {formatDate(view.sealBrokenAt, true)}.
+      Heads up: the organizer opened the full list on {formatDate(view.sealBrokenAt, true)}.
     </p>
   );
 }
@@ -78,23 +78,25 @@ function Sealed({ view, onOpen }: { view: RevealView; onOpen: () => void }) {
       <SealBrokenBanner view={view} />
       <div className="mx-auto flex w-full max-w-md flex-1 flex-col items-center gap-7 px-7 pb-10 pt-14">
         <div className="flex flex-col items-center gap-2 text-center">
-          <p className="text-xs uppercase tracking-[0.14em] text-gold">Family Christmas Draw · {view.year}</p>
-          <h1 className="font-display text-[40px] font-bold leading-[1.1]">Merry Christmas, {view.me.name}</h1>
+          <p className="text-xs uppercase tracking-[0.14em] text-gold">{view.title}</p>
+          <h1 className="font-display text-[40px] font-bold leading-[1.1]">
+            {view.theme === "christmas" ? "Merry Christmas" : "Hello"}, {view.me.name}
+          </h1>
         </div>
 
         <div className="relative flex w-[250px] flex-col items-center">
-          <svg aria-hidden="true" width="120" height="70" viewBox="0 0 120 70" fill="none">
-            <path d="M60 70 C 50 40, 20 30, 6 2" stroke="#E9D9A6" strokeWidth="2" />
-            <path d="M60 70 C 70 40, 100 30, 114 2" stroke="#E9D9A6" strokeWidth="2" />
+          <svg aria-hidden="true" width="120" height="70" viewBox="0 0 120 70" fill="none" className="text-gold">
+            <path d="M60 70 C 50 40, 20 30, 6 2" stroke="currentColor" strokeWidth="2" />
+            <path d="M60 70 C 70 40, 100 30, 114 2" stroke="currentColor" strokeWidth="2" />
           </svg>
           <div
             className="flex h-[300px] w-[250px] flex-col items-center justify-center gap-3.5 bg-cream px-6 pb-7 pt-12 text-evergreen"
             style={{ clipPath: "polygon(22% 0, 78% 0, 100% 14%, 100% 100%, 0 100%, 0 14%)", borderRadius: 18 }}
           >
-            <div className="-mt-5 h-[22px] w-[22px] rounded-full border-[3px] border-[#C9BFA8]" />
+            <div className="-mt-5 h-[22px] w-[22px] rounded-full border-[3px] border-field" />
             <p className="text-[13px] uppercase tracking-[0.12em] text-muted">To: {view.me.name}</p>
             <p className="text-center font-display text-[30px] leading-[1.15]">Your name is inside</p>
-            <svg aria-hidden="true" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#A8201A" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <svg aria-hidden="true" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" className="text-cranberry" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="8" width="18" height="13" rx="1.5" />
               <path d="M12 8v13M3 12h18" />
               <path d="M12 8c-2-4-6-4-6-1.5S10 8 12 8zM12 8c2-4 6-4 6-1.5S14 8 12 8z" />
@@ -126,7 +128,7 @@ function Revealed({ view, token, onHide }: { view: RevealView; token: string; on
         <div className="mx-auto flex max-w-xl flex-col gap-1.5 px-6 pb-7 pt-8">
           <p className="text-[13px] uppercase tracking-[0.12em] text-gold">You&apos;re buying for</p>
           <h1 className="font-display text-[56px] font-bold leading-none">{r.name}</h1>
-          {details.length > 0 && <p className="mt-1.5 text-[15px] text-[#D7E3DC]">{details.join(" · ")}</p>}
+          {details.length > 0 && <p className="mt-1.5 text-[15px] text-sage">{details.join(" · ")}</p>}
         </div>
       </div>
 
@@ -152,16 +154,16 @@ function Revealed({ view, token, onHide }: { view: RevealView; token: string; on
           )}
         </section>
 
-        <section className={`${card} flex flex-col gap-2.5 p-[18px]`}>
+        {(view.kidDraw || view.kids.length > 0) && <section className={`${card} flex flex-col gap-2.5 p-[18px]`}>
           {view.kids.length === 0 ? (
-            <p className="text-[15px] leading-normal text-muted">Your household isn&apos;t covering a kid this year. Just {r.name}.</p>
+            <p className="text-[15px] leading-normal text-muted">You&apos;re not covering a kid this time. Just {r.name}.</p>
           ) : (
             <>
               <p className="text-[13px] uppercase tracking-[0.1em] text-muted">{covering}</p>
               <p className="font-display text-[34px] leading-[1.05] text-cranberry">{kidNames}</p>
               {view.budgets.kid && <p className="text-sm text-muted">Kid budget {view.budgets.kid}{view.kids.length > 1 ? " each" : ""}</p>}
               {view.kids.map((k) => (
-                <div key={k.id} className="flex flex-col gap-1 border-t border-dashed border-[#D8CDB6] pt-2.5">
+                <div key={k.id} className="flex flex-col gap-1 border-t border-dashed border-line pt-2.5">
                   <p className="text-[13px] font-semibold text-pine">
                     {view.kids.length > 1 ? `${k.name}: notes from ${k.parents}` : `Notes from ${k.parents}`}
                   </p>
@@ -172,7 +174,7 @@ function Revealed({ view, token, onHide }: { view: RevealView; token: string; on
               ))}
             </>
           )}
-        </section>
+        </section>}
 
         <MyWishlist token={token} initial={view.myWishlist} />
 

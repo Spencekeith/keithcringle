@@ -21,6 +21,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
       { source: "/r/:path*", headers: privateHeaders },
+      { source: "/a/:path*", headers: privateHeaders },
       { source: "/admin/:path*", headers: privateHeaders },
       { source: "/api/:path*", headers: privateHeaders },
     ];

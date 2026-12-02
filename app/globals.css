@@ -1,23 +1,42 @@
 @import "tailwindcss";
 
-@theme inline {
-  --color-evergreen: #123b2f;
-  --color-pine: #1f5c47;
-  --color-cream: #fbf7ee;
+/* Not `inline`: utilities read these as CSS variables, so a theme can override them. */
+@theme {
+  --color-evergreen: #123b2f; /* dark panels */
+  --color-pine: #1f5c47; /* on-state, success */
+  --color-cream: #fbf7ee; /* cards */
   --color-page: #f3ede0;
-  --color-cranberry: #a8201a;
+  --color-cranberry: #a8201a; /* primary button, accents */
   --color-cranberry-dark: #7e1712;
-  --color-gold: #e9d9a6;
+  --color-gold: #e9d9a6; /* small caps labels on dark only */
   --color-ink: #1e2a24;
   --color-muted: #5a5347;
   --color-line: #e2d9c6;
   --color-line-soft: #ece4d3;
   --color-field: #cfc5b0;
   --color-mint: #e6efe9;
-  --color-sage: #c9d8d0;
+  --color-sage: #c9d8d0; /* quiet text on dark */
   --font-display: var(--font-fraunces), Georgia, serif;
   --font-sans: var(--font-inter), system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* The occasion-neutral theme: same layout, navy and rust instead of evergreen and cranberry. */
+[data-theme="classic"] {
+  --color-evergreen: #1b2a41;
+  --color-pine: #2f5d8a;
+  --color-cream: #fbfaf7;
+  --color-page: #f1efea;
+  --color-cranberry: #b4411a;
+  --color-cranberry-dark: #8f3214;
+  --color-gold: #f0dca0;
+  --color-ink: #1c232e;
+  --color-muted: #555a63;
+  --color-line: #dedbd3;
+  --color-line-soft: #e9e6df;
+  --color-field: #c6c3bb;
+  --color-mint: #e3ecf5;
+  --color-sage: #c5d2e0;
 }
 
 html {
@@ -30,9 +49,18 @@ body {
   font-family: var(--font-sans);
 }
 
+.themed {
+  background: var(--color-page);
+  color: var(--color-ink);
+}
+
 .candy-stripe {
   height: 8px;
   background: repeating-linear-gradient(135deg, #a8201a 0 14px, #fbf7ee 14px 28px);
+}
+
+[data-theme="classic"] .candy-stripe {
+  background: var(--color-cranberry);
 }
 
 input::placeholder,
@@ -41,10 +69,10 @@ textarea::placeholder {
 }
 
 :focus-visible {
-  outline: 3px solid #a8201a;
+  outline: 3px solid var(--color-cranberry);
   outline-offset: 2px;
 }
 
 dialog::backdrop {
-  background: rgb(18 59 47 / 0.6);
+  background: rgb(0 0 0 / 0.55);
 }

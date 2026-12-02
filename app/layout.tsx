@@ -7,11 +7,11 @@ const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 
 // Generic on purpose: link previews (iMessage etc.) must never show a name or a match.
 export const metadata: Metadata = {
-  title: "Family Christmas Draw",
-  description: "Family Christmas Draw",
+  title: "Cringle",
+  description: "A private gift draw.",
   robots: { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } },
-  openGraph: { title: "Family Christmas Draw", description: "Family Christmas Draw", type: "website" },
-  twitter: { card: "summary", title: "Family Christmas Draw", description: "Family Christmas Draw" },
+  openGraph: { title: "Cringle", description: "A private gift draw.", type: "website" },
+  twitter: { card: "summary", title: "Cringle", description: "A private gift draw." },
   referrer: "no-referrer",
 };
 

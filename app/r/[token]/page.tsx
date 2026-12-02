@@ -4,8 +4,8 @@ import RevealClient from "@/components/RevealClient";
 
 // Generic metadata only: previews in iMessage etc. must never show a name or a match.
 export const metadata: Metadata = {
-  title: "Family Christmas Draw",
-  description: "Family Christmas Draw",
+  title: "Cringle",
+  description: "A private gift draw.",
   robots: { index: false, follow: false },
 };
 

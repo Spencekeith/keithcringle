@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { defaultConfig } from "@/lib/defaults";
+import { defaultConfig } from "./fixtures";
 import { DrawError, drawAdults, drawKids, listAdults, readyCheck, runDraw } from "@/lib/draw";
+import { presetConfig } from "@/lib/defaults";
 import type { Assignment, Config } from "@/lib/types";
 
 const RUNS = 1000;
@@ -133,7 +134,7 @@ describe("kid draw", () => {
   it("caps at two each before anyone gets three", () => {
     const config = defaultConfig();
     // 3 givers (drop grandparents & add kids), 7 kids -> 3,2,2
-    config.rules.grandparentsSkipKids = true;
+    config.households.find((h) => h.id === "sean-lauren")!.skipKids = true;
     config.households = config.households.filter((h) => h.id !== "seth-elizabeth");
     config.households.find((h) => h.id === "spencer-mandy")!.kids = [
       { id: "k1", name: "K1", optedOut: false },
@@ -161,9 +162,9 @@ describe("kid draw", () => {
     }
   });
 
-  it("grandparents sit out the kid draw when that rule is on", () => {
+  it("a household marked as sitting out takes no kid", () => {
     const config = defaultConfig();
-    config.rules.grandparentsSkipKids = true;
+    config.households.find((h) => h.id === "sean-lauren")!.skipKids = true;
     const m = drawKids(config, null);
     expect(m.has("sean-lauren")).toBe(false);
     expect([...m.values()].map((k) => k.length).sort()).toEqual([1, 1, 1, 2]);
@@ -181,24 +182,24 @@ describe("impossible configs", () => {
     })),
   });
 
-  it("names the spouse rule when one household is too big", () => {
+  it("names the same-household rule when one household is too big", () => {
     const start = Date.now();
     expect(() => drawAdults(twoHouseholds([3, 1]), null)).toThrow(DrawError);
-    expect(() => drawAdults(twoHouseholds([3, 1]), null)).toThrow(/spouse rule/);
+    expect(() => drawAdults(twoHouseholds([3, 1]), null)).toThrow(/same-household rule/);
     expect(Date.now() - start).toBeLessThan(5000);
   });
 
-  it("names no-repeat plus spouse when last year leaves someone no options", () => {
+  it("names no-repeat when last time leaves someone no options", () => {
     const config = twoHouseholds([1, 1]);
     const history = [{ giverId: "h0a0", adultRecipientId: "h1a0", kidRecipientIds: [] }];
-    expect(() => drawAdults(config, history)).toThrow(/no-repeat rule plus the spouse rule leaves Adult00 no options/);
+    expect(() => drawAdults(config, history)).toThrow(/no-repeat rule leaves Adult00 no one to draw/);
   });
 
   it("names the own-kids rule when a household can only draw its own kids", () => {
     const config = defaultConfig();
     // Only AJ & Elena's kids are in, and only AJ & Elena are giving.
     config.households = config.households.filter((h) => h.id === "aj-elena" || h.id === "sean-lauren");
-    config.rules.grandparentsSkipKids = true;
+    config.households.find((h) => h.id === "sean-lauren")!.skipKids = true;
     expect(() => drawKids(config, null)).toThrow(/own-kids rule leaves AJ & Elena no eligible kid/);
   });
 
@@ -206,27 +207,27 @@ describe("impossible configs", () => {
     const status = readyCheck(twoHouseholds([3, 1]), null);
     expect(status.ok).toBe(false);
     expect(status.level).toBe("error");
-    expect(status.message).toMatch(/spouse rule/);
+    expect(status.message).toMatch(/same-household rule/);
   });
 });
 
 describe("ready check", () => {
-  it("default config: every couple draws exactly one kid", () => {
+  it("family of five households: every household draws exactly one kid", () => {
     const s = readyCheck(defaultConfig(), null);
     expect(s).toMatchObject({ adultCount: 10, kidCount: 5, giverCount: 5, ok: true, level: "ok" });
-    expect(s.message).toBe("Every couple draws exactly one kid.");
+    expect(s.message).toBe("Every household draws exactly one kid.");
   });
 
   it("6/5 says one couple takes two", () => {
     const config = defaultConfig();
     config.households[1].kids.find((k) => k.id === "river")!.optedOut = false;
-    expect(readyCheck(config, null).message).toBe("6 kids and 5 couples, so 1 couple takes two kids. Picked at random.");
+    expect(readyCheck(config, null).message).toBe("6 kids and 5 households, so 1 household takes two kids. Picked at random.");
   });
 
   it("4/5 says one couple sits out", () => {
     const config = defaultConfig();
     config.households[3].kids.find((k) => k.id === "parker")!.optedOut = true;
-    expect(readyCheck(config, null).message).toBe("4 kids and 5 couples, so 1 couple sits out the kid draw. Picked at random.");
+    expect(readyCheck(config, null).message).toBe("4 kids and 5 households, so 1 household sits out the kid draw. Picked at random.");
   });
 });
 
@@ -277,7 +278,7 @@ describe("fixed matches", () => {
     }
   });
 
-  it("rejects pins that break the spouse or own-kids rule, with a named error", () => {
+  it("rejects pins that break the same-household or own-kids rule, with a named error", () => {
     expect(() => drawAdults(pinned({ elena: "aj" }), null)).toThrow(/Elena can't give to AJ/);
     expect(() => drawKids(pinned({}, { "aj-elena": "mae" }), null)).toThrow(/AJ & Elena can't cover their own kid, Mae/);
   });
@@ -290,7 +291,7 @@ describe("fixed matches", () => {
   it("rejects pinning a kid who's sitting out, or a household that sits out", () => {
     expect(() => drawKids(pinned({}, { "seth-elizabeth": "river" }), null)).toThrow(/River is sitting out/);
     const config = pinned({}, { "sean-lauren": "ellie" });
-    config.rules.grandparentsSkipKids = true;
+    config.households.find((h) => h.id === "sean-lauren")!.skipKids = true;
     expect(() => drawKids(config, null)).toThrow(/Sean & Lauren is sitting out the kid draw/);
   });
 
@@ -302,5 +303,98 @@ describe("fixed matches", () => {
 
   it("ignores stale pins for people who were removed", () => {
     expect(() => runDraw(pinned({ ghost: "sean", elena: "nobody" }, { gone: "ellie" }), null)).not.toThrow();
+  });
+});
+
+describe("general rules", () => {
+  const group = (names: string[]): Config => {
+    const c = presetConfig("friends", "Office Secret Santa", "classic");
+    c.households[0].adults = names.map((n) => ({ id: n.toLowerCase(), name: n }));
+    return c;
+  };
+
+  it("friends preset: one group, anyone can draw anyone, nobody draws themselves", () => {
+    const config = group(["Ana", "Ben", "Cy", "Dee"]);
+    const seen = new Set<string>();
+    for (let r = 0; r < 500; r++) {
+      const rows = runDraw(config, null);
+      expect(new Set(rows.map((x) => x.adultRecipientId)).size).toBe(4);
+      for (const row of rows) {
+        expect(row.adultRecipientId).not.toBe(row.giverId);
+        expect(row.kidRecipientIds).toEqual([]);
+        seen.add(`${row.giverId}>${row.adultRecipientId}`);
+      }
+    }
+    expect(seen.size).toBe(12); // every ordered pair shows up
+    expect(readyCheck(config, null)).toMatchObject({ ok: true, level: "ok", message: "Everyone draws one name." });
+  });
+
+  it("turning the same-group rule off lets partners draw each other", () => {
+    const config = defaultConfig();
+    config.rules.sameGroup = false;
+    const hh = householdOf(config);
+    let sameHousehold = 0;
+    for (let r = 0; r < 300; r++) {
+      for (const [g, rcp] of drawAdults(config, null)) {
+        expect(rcp).not.toBe(g);
+        if (hh.get(g) === hh.get(rcp)) sameHousehold++;
+      }
+    }
+    expect(sameHousehold).toBeGreaterThan(0);
+  });
+
+  it("turning the kid draw off ignores kids completely", () => {
+    const config = defaultConfig();
+    config.rules.kidDraw = false;
+    for (const row of runDraw(config, null)) expect(row.kidRecipientIds).toEqual([]);
+    expect(drawKids(config, null).size).toBe(0);
+    expect(readyCheck(config, null)).toMatchObject({ kidCount: 0, giverCount: 0, level: "ok" });
+  });
+
+  it("exclusions are one-directional and always respected", () => {
+    const config = group(["Ana", "Ben", "Cy", "Dee"]);
+    config.exclusions = [{ giverId: "ana", recipientId: "ben" }];
+    let benDrewAna = 0;
+    for (let r = 0; r < 500; r++) {
+      const m = drawAdults(config, null);
+      expect(m.get("ana")).not.toBe("ben");
+      if (m.get("ben") === "ana") benDrewAna++;
+    }
+    expect(benDrewAna).toBeGreaterThan(0);
+  });
+
+  it("names the exclusions when they box someone in", () => {
+    const config = group(["Ana", "Ben", "Cy"]);
+    config.exclusions = [
+      { giverId: "ana", recipientId: "ben" },
+      { giverId: "ana", recipientId: "cy" },
+    ];
+    expect(() => drawAdults(config, null)).toThrow(/the exclusions leaves? Ana no one to draw/);
+  });
+
+  it("a fixed match can't override an exclusion", () => {
+    const config = group(["Ana", "Ben", "Cy"]);
+    config.exclusions = [{ giverId: "ana", recipientId: "ben" }];
+    config.pins.adults = { ana: "ben" };
+    expect(() => drawAdults(config, null)).toThrow(/Ana can't give to Ben, because of an exclusion/);
+  });
+
+  it("needs at least two people", () => {
+    const s = readyCheck(group(["Ana"]), null);
+    expect(s).toMatchObject({ ok: false, level: "error", message: "Add at least two people to draw names." });
+    expect(readyCheck(presetConfig("family", "Empty"), null).ok).toBe(false);
+  });
+
+  it("couples preset: partners never draw each other, and single people fit in", () => {
+    const config = presetConfig("couples", "Supper club");
+    config.households = [
+      { id: "a", name: "A & B", adults: [{ id: "a1", name: "A" }, { id: "b1", name: "B" }], kids: [] },
+      { id: "c", name: "C & D", adults: [{ id: "c1", name: "C" }, { id: "d1", name: "D" }], kids: [] },
+      { id: "e", name: "E", adults: [{ id: "e1", name: "E" }], kids: [] },
+    ];
+    const hh = householdOf(config);
+    for (let r = 0; r < 300; r++) {
+      for (const [g, rcp] of drawAdults(config, null)) expect(hh.get(g)).not.toBe(hh.get(rcp));
+    }
   });
 });

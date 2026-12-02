@@ -1,68 +1,22 @@
-import type { Config } from "./types";
+import type { Config, Preset, Theme } from "./types";
 
-export function defaultConfig(): Config {
-  return {
-    households: [
-      {
-        id: "sean-lauren",
-        name: "Sean & Lauren",
-        tag: "Grandparents",
-        isGrandparents: true,
-        adults: [
-          { id: "sean", name: "Sean" },
-          { id: "lauren", name: "Lauren" },
-        ],
-        kids: [],
-      },
-      {
-        id: "aj-elena",
-        name: "AJ & Elena",
-        adults: [
-          { id: "aj", name: "AJ" },
-          { id: "elena", name: "Elena" },
-        ],
-        kids: [
-          { id: "mae", name: "Mae", optedOut: false },
-          { id: "sawyer", name: "Sawyer", optedOut: false },
-          { id: "salem", name: "Salem", optedOut: false },
-          { id: "river", name: "River", optedOut: true },
-        ],
-      },
-      {
-        id: "spencer-mandy",
-        name: "Spencer & Mandy",
-        adults: [
-          { id: "spencer", name: "Spencer" },
-          { id: "mandy", name: "Mandy" },
-        ],
-        kids: [],
-      },
-      {
-        id: "maxwell-megan",
-        name: "Maxwell & Megan",
-        adults: [
-          { id: "maxwell", name: "Maxwell" },
-          { id: "megan", name: "Megan" },
-        ],
-        kids: [
-          { id: "ellie", name: "Ellie", optedOut: false },
-          { id: "parker", name: "Parker", optedOut: false },
-          { id: "shepherd", name: "Shepherd", optedOut: true },
-        ],
-      },
-      {
-        id: "seth-elizabeth",
-        name: "Seth & Elizabeth",
-        adults: [
-          { id: "seth", name: "Seth" },
-          { id: "elizabeth", name: "Elizabeth" },
-        ],
-        kids: [],
-      },
-    ],
-    rules: { ownKids: true, noRepeat: true, grandparentsSkipKids: false },
+/** A fresh draw. The preset only picks the starting rules; every rule can be changed later. */
+export function presetConfig(preset: Preset, title: string, theme: Theme = "christmas"): Config {
+  const base: Config = {
+    title,
+    preset,
+    theme,
+    households: [],
+    rules: { sameGroup: true, kidDraw: false, ownKids: true, noRepeat: true },
+    exclusions: [],
     pins: { adults: {}, kids: {} },
     budgets: { adult: "", kid: "" },
     exchangeDate: "",
   };
+  if (preset === "family") base.rules.kidDraw = true;
+  if (preset === "friends") {
+    base.rules.sameGroup = false;
+    base.households = [{ id: "everyone", name: "Everyone", adults: [], kids: [] }];
+  }
+  return base;
 }

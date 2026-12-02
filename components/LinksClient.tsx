@@ -1,28 +1,55 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import type { FullListRow, LinksView } from "@/lib/service";
-import { AdminHeader, Modal, SignOut, card, formatDate, input, secondaryBtn } from "./ui";
+import { AdminHeader, TypedConfirm, card, dangerBtn, formatDate, secondaryBtn } from "./ui";
+
+type Action = "break" | "redraw" | "next";
+
+const CONFIRM: Record<Action, { title: string; body: string; word: string; action: string; path: string }> = {
+  break: {
+    title: "Break the seal?",
+    body: "You'll see the full list, and everyone's private page will show a banner saying the organizer opened it. This can't be undone.",
+    word: "BREAK",
+    action: "Break the seal",
+    path: "break-seal",
+  },
+  redraw: {
+    title: "Redraw everything?",
+    body: "Every link stops working. You'll go back to setup and draw again, then send everyone a new link. Wishlists and kid notes stay.",
+    word: "REDRAW",
+    action: "Wipe and start over",
+    path: "redraw",
+  },
+  next: {
+    title: "Start the next round?",
+    body: "For next year or the next exchange. These matches are remembered for the no-repeat rule, then every link and wishlist is cleared. The people and rules stay.",
+    word: "NEXT",
+    action: "Start the next round",
+    path: "new-round",
+  },
+};
 
 export default function LinksClient() {
   const router = useRouter();
+  const { admin } = useParams<{ admin: string }>();
+  const api = `/api/a/${encodeURIComponent(admin)}`;
   const [view, setView] = useState<LinksView | null>(null);
+  const [missing, setMissing] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
-  const [breakOpen, setBreakOpen] = useState(false);
-  const [breakText, setBreakText] = useState("");
-  const [redrawOpen, setRedrawOpen] = useState(false);
+  const [open, setOpen] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
-      fetch("/api/admin/links").then(async (res) => {
-        if (res.status === 401) return router.replace("/admin/login");
+      fetch(`${api}/links`).then(async (res) => {
+        if (res.status === 404) return setMissing(true);
         if (res.ok) setView(await res.json());
       }),
-    [router],
+    [api],
   );
 
   useEffect(() => {
@@ -41,53 +68,56 @@ export default function LinksClient() {
     }
   }
 
-  async function breakSeal() {
+  async function run(action: Action) {
+    const c = CONFIRM[action];
     setBusy(true);
     setError(null);
-    const res = await fetch("/api/admin/break-seal", {
+    const res = await fetch(`${api}/${c.path}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ confirm: breakText.trim() }),
+      body: JSON.stringify({ confirm: c.word }),
     });
     setBusy(false);
-    if (!res.ok) return setError((await res.json().catch(() => null))?.error ?? "Couldn't break the seal.");
-    setBreakOpen(false);
-    setBreakText("");
-    await load();
+    if (!res.ok) return setError((await res.json().catch(() => null))?.error ?? "That didn't work.");
+    setOpen(null);
+    if (action === "break") return load();
+    router.push(`/a/${admin}`);
   }
 
-  async function redraw() {
-    setBusy(true);
-    setError(null);
-    const res = await fetch("/api/admin/redraw", { method: "POST" });
-    setBusy(false);
-    if (!res.ok) return setError((await res.json().catch(() => null))?.error ?? "Couldn't redraw.");
-    router.push("/admin");
+  if (missing) {
+    return (
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-evergreen px-7 text-center text-cream">
+        <h1 className="font-display text-3xl font-bold">This organizer link isn&apos;t valid</h1>
+        <Link href="/" className="inline-flex min-h-11 items-center px-3 text-sm text-sage underline">Start a new draw</Link>
+      </main>
+    );
   }
 
   const origin = view?.baseUrl ?? (typeof window === "undefined" ? "" : window.location.origin);
   const linkHost = origin.replace(/^https?:\/\//, "");
   const total = view?.rows.length ?? 0;
   const pct = total ? Math.round(((view?.openedCount ?? 0) / total) * 100) : 0;
+  const greeting = (name: string) => (view?.theme === "christmas" ? `Merry Christmas, ${name}!` : `Hi ${name}!`);
+  const c = open ? CONFIRM[open] : null;
 
   return (
-    <div className="min-h-dvh pb-16">
-      <AdminHeader year={view?.year ?? null} step={3} actions={<SignOut />} />
+    <div className="themed min-h-dvh pb-16" data-theme={view?.theme ?? "christmas"}>
+      <AdminHeader title={view?.title ?? null} step={3} admin={admin} />
       <main className="mx-auto flex max-w-[1160px] flex-col gap-6 px-4 py-8 sm:px-8">
         {!view ? (
           <p className="text-muted">Loading…</p>
         ) : !view.drawn ? (
           <section className={`${card} flex flex-col items-start gap-3 p-6`}>
             <h2 className="font-display text-2xl font-medium text-evergreen">Nothing drawn yet</h2>
-            <p className="text-muted">Set up the households and rules, then draw names.</p>
-            <Link href="/admin" className={`${secondaryBtn} inline-flex items-center`}>← Back to setup</Link>
+            <p className="text-muted">Add the people and set the rules, then draw names.</p>
+            <Link href={`/a/${admin}`} className={`${secondaryBtn} inline-flex items-center`}>← Back to setup</Link>
           </section>
         ) : (
           <>
             <section className={`${card} flex flex-wrap items-center justify-between gap-6 p-6`}>
               <div className="flex min-w-0 flex-[999_1_420px] items-center gap-4">
-                <div className={`flex h-14 w-14 flex-none items-center justify-center rounded-full ${view.sealBroken ? "bg-[#B9B09D]" : "bg-cranberry"}`}>
-                  <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <div className={`flex h-14 w-14 flex-none items-center justify-center rounded-full text-white ${view.sealBroken ? "bg-[#B9B09D]" : "bg-cranberry"}`}>
+                  <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <rect x="4" y="11" width="16" height="10" rx="2" />
                     <path d={view.sealBroken ? "M8 11V7a4 4 0 0 1 7.5-2" : "M8 11V7a4 4 0 0 1 8 0v4"} />
                   </svg>
@@ -97,7 +127,7 @@ export default function LinksClient() {
                     {view.sealBroken ? "The seal is broken" : "Names are drawn and sealed"}
                   </h2>
                   <p className="text-sm leading-normal text-muted">
-                    Drawn {formatDate(view.drawnAt, true)}.{" "}
+                    Drawn {formatDate(view.drawnAt, true)}{view.round > 1 ? ` · round ${view.round}` : ""}.{" "}
                     {view.sealBroken
                       ? `You opened the full list on ${formatDate(view.sealBrokenAt, true)}, and every private page now says so.`
                       : "The full list is saved and never shown here."}
@@ -109,7 +139,7 @@ export default function LinksClient() {
                   <span className="font-semibold">{view.openedCount} of {total} opened</span>
                   <span className="text-muted">Updates live</span>
                 </div>
-                <div className="h-2.5 overflow-hidden rounded-full bg-[#E6DDCB]" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Links opened">
+                <div className="h-2.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Links opened">
                   <div className="h-full bg-pine transition-all" style={{ width: `${pct}%` }} />
                 </div>
               </div>
@@ -136,7 +166,7 @@ export default function LinksClient() {
                   <tbody>
                     {view.rows.map((r) => {
                       const url = `${origin}/r/${r.token}`;
-                      const message = `Merry Christmas, ${r.name}! Your gift tag is here: ${url}\n\nIt's just for you, so please don't forward it.`;
+                      const message = `${greeting(r.name)} Your gift tag for ${view.title} is here: ${url}\n\nIt's just for you, so please don't forward it.`;
                       return (
                         <tr key={r.token}>
                           <td className="border-b border-line-soft py-3 pr-2">
@@ -145,9 +175,9 @@ export default function LinksClient() {
                               <span className="text-[13px] text-muted">{r.household}</span>
                             </span>
                           </td>
-                          <td className="border-b border-line-soft px-2 py-3 font-mono text-sm text-[#3C4A43]">/r/{r.token}</td>
+                          <td className="border-b border-line-soft px-2 py-3 font-mono text-sm text-ink">/r/{r.token}</td>
                           <td className="border-b border-line-soft px-2 py-3">
-                            <span className={`inline-block rounded-full px-3 py-1 text-[13px] font-semibold ${r.openedAt ? "bg-mint text-pine" : "bg-[#F1EBDD] text-muted"}`}>
+                            <span className={`inline-block rounded-full px-3 py-1 text-[13px] font-semibold ${r.openedAt ? "bg-mint text-pine" : "bg-line-soft text-muted"}`}>
                               {r.openedAt ? `Opened ${formatDate(r.openedAt)}` : "Not opened"}
                             </span>
                           </td>
@@ -172,33 +202,32 @@ export default function LinksClient() {
 
             {view.sealBroken && view.fullList && <FullList rows={view.fullList} />}
 
+            <section className={`${card} flex flex-wrap items-center justify-between gap-4 p-6`}>
+              <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
+                <h2 className="font-display text-[22px] font-medium text-evergreen">Doing this again next time?</h2>
+                <p className="text-sm leading-normal text-muted">
+                  Start the next round when this exchange is over. The people and rules carry over, and these matches won&apos;t repeat.
+                </p>
+              </div>
+              <button type="button" className={secondaryBtn} onClick={() => { setError(null); setOpen("next"); }}>Start the next round</button>
+            </section>
+
             <section className="flex flex-col gap-4 rounded-[14px] border-[1.5px] border-[#E3B7B3] bg-[#FBF3F1] p-6">
-              <h2 className="font-display text-[22px] font-medium text-cranberry-dark">If something goes wrong</h2>
-              {error && <p className="text-sm text-cranberry">{error}</p>}
+              <h2 className="font-display text-[22px] font-medium text-[#7E1712]">If something goes wrong</h2>
               <div className="grid gap-5 sm:grid-cols-2">
                 <div className="flex flex-col items-start gap-2.5">
-                  <button
-                    type="button"
-                    disabled={view.sealBroken}
-                    onClick={() => setBreakOpen(true)}
-                    className="min-h-12 rounded-[10px] border-[1.5px] border-cranberry bg-white px-[18px] text-[15px] font-semibold text-cranberry hover:bg-[#FBE3E1] disabled:cursor-not-allowed disabled:border-[#B9B09D] disabled:bg-[#EFE8DA] disabled:text-[#6B6457]"
-                  >
+                  <button type="button" disabled={view.sealBroken} onClick={() => { setError(null); setOpen("break"); }} className={dangerBtn}>
                     {view.sealBroken ? "Seal already broken" : "Break the seal"}
                   </button>
-                  <p className="text-sm leading-normal text-muted">
+                  <p className="text-sm leading-normal text-[#5A5347]">
                     Shows the full list for troubleshooting. Every private page will then say the seal was broken, so nobody can peek quietly.
                   </p>
                 </div>
                 <div className="flex flex-col items-start gap-2.5">
-                  <button
-                    type="button"
-                    disabled={!view.canRedraw}
-                    onClick={() => setRedrawOpen(true)}
-                    className="min-h-12 rounded-[10px] border-[1.5px] border-cranberry bg-white px-[18px] text-[15px] font-semibold text-cranberry hover:bg-[#FBE3E1] disabled:cursor-not-allowed disabled:border-[#B9B09D] disabled:bg-[#EFE8DA] disabled:text-[#6B6457]"
-                  >
+                  <button type="button" disabled={!view.canRedraw} onClick={() => { setError(null); setOpen("redraw"); }} className={dangerBtn}>
                     Redraw everything
                   </button>
-                  <p className="text-sm leading-normal text-muted">
+                  <p className="text-sm leading-normal text-[#5A5347]">
                     {view.canRedraw
                       ? "Throws away this draw and every link. Wishlists and kid notes are kept."
                       : `Locked because ${view.openedCount} ${view.openedCount === 1 ? "person has" : "people have"} already opened their link. Breaking the seal unlocks it.`}
@@ -210,56 +239,25 @@ export default function LinksClient() {
         )}
       </main>
 
-      <Modal open={breakOpen} onClose={() => !busy && setBreakOpen(false)} label="Break the seal">
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            breakSeal();
-          }}
-        >
-          <h2 className="font-display text-2xl font-medium text-evergreen">Break the seal?</h2>
-          <p className="text-[15px] leading-relaxed">
-            You&apos;ll see the full list, and everyone&apos;s private page will show a banner saying the admin opened it. This can&apos;t be undone.
-          </p>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="break-confirm" className="text-sm font-medium">Type BREAK to confirm</label>
-            <input id="break-confirm" className={input} autoComplete="off" value={breakText} onChange={(e) => setBreakText(e.target.value)} />
-          </div>
-          {error && <p className="text-sm text-cranberry">{error}</p>}
-          <div className="flex flex-wrap justify-end gap-3">
-            <button type="button" className={secondaryBtn} onClick={() => setBreakOpen(false)}>Cancel</button>
-            <button
-              type="submit"
-              disabled={breakText.trim() !== "BREAK" || busy}
-              className="min-h-11 rounded-[10px] bg-cranberry px-4 text-[15px] font-semibold text-white disabled:cursor-not-allowed disabled:bg-[#B9B09D]"
-            >
-              Break the seal
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      <Modal open={redrawOpen} onClose={() => !busy && setRedrawOpen(false)} label="Redraw everything">
-        <div className="flex flex-col gap-4">
-          <h2 className="font-display text-2xl font-medium text-evergreen">Redraw everything?</h2>
-          <p className="text-[15px] leading-relaxed">
-            Every link stops working. You&apos;ll go back to setup and draw again, then send everyone a new link. Wishlists and kid notes stay.
-          </p>
-          <div className="flex flex-wrap justify-end gap-3">
-            <button type="button" className={secondaryBtn} onClick={() => setRedrawOpen(false)}>Cancel</button>
-            <button type="button" disabled={busy} onClick={redraw}
-              className="min-h-11 rounded-[10px] bg-cranberry px-4 text-[15px] font-semibold text-white disabled:bg-[#B9B09D]">
-              {busy ? "Wiping…" : "Wipe and start over"}
-            </button>
-          </div>
-        </div>
-      </Modal>
+      {c && open && (
+        <TypedConfirm
+          open
+          onClose={() => setOpen(null)}
+          title={c.title}
+          body={c.body}
+          word={c.word}
+          action={c.action}
+          busy={busy}
+          error={error}
+          onConfirm={() => run(open)}
+        />
+      )}
     </div>
   );
 }
 
 function FullList({ rows }: { rows: FullListRow[] }) {
+  const anyKids = rows.some((r) => r.kids.length > 0);
   return (
     <section className={`${card} flex flex-col px-4 pb-4 pt-2 sm:px-6`}>
       <h2 className="pb-3 pt-4 font-display text-[22px] font-medium text-evergreen">The full list</h2>
@@ -269,7 +267,7 @@ function FullList({ rows }: { rows: FullListRow[] }) {
             <tr className="text-left text-[13px] text-muted">
               <th scope="col" className="border-b border-line py-2.5 pr-2 font-medium">Giver</th>
               <th scope="col" className="border-b border-line px-2 py-2.5 font-medium">Buys for</th>
-              <th scope="col" className="border-b border-line px-2 py-2.5 font-medium">Kid (with their household)</th>
+              {anyKids && <th scope="col" className="border-b border-line px-2 py-2.5 font-medium">Kid (shared with their group)</th>}
             </tr>
           </thead>
           <tbody>
@@ -279,7 +277,7 @@ function FullList({ rows }: { rows: FullListRow[] }) {
                   <span className="font-semibold">{r.giver}</span> <span className="text-[13px] text-muted">· {r.household}</span>
                 </td>
                 <td className="border-b border-line-soft px-2 py-3">{r.buysFor}</td>
-                <td className="border-b border-line-soft px-2 py-3 text-muted">{r.kids.length ? r.kids.join(", ") : "None"}</td>
+                {anyKids && <td className="border-b border-line-soft px-2 py-3 text-muted">{r.kids.length ? r.kids.join(", ") : "None"}</td>}
               </tr>
             ))}
           </tbody>

@@ -1,6 +1,7 @@
 // Pure draw logic. No I/O, so it runs on the server and (for the ready check) in the browser.
 import { randomInt, shuffle, type Rng } from "./random";
 import type { Assignment, Config, Household, Person, ReadyStatus } from "./types";
+import { words } from "./words";
 
 export class DrawError extends Error {
   constructor(message: string) {
@@ -19,16 +20,18 @@ export function listAdults(config: Config): AdultEntry[] {
   return config.households.flatMap((h) => h.adults.map((a) => ({ ...a, householdId: h.id })));
 }
 
+/** Kids in the kid draw. Empty when the kid draw is off. */
 export function listDrawnKids(config: Config): KidEntry[] {
+  if (!config.rules.kidDraw) return [];
   return config.households.flatMap((h) =>
     h.kids.filter((k) => !k.optedOut).map((k) => ({ id: k.id, name: k.name, householdId: h.id })),
   );
 }
 
+/** Groups that take a kid. Empty when the kid draw is off. */
 export function kidGivers(config: Config): Household[] {
-  return config.households.filter(
-    (h) => h.adults.length > 0 && !(config.rules.grandparentsSkipKids && h.isGrandparents),
-  );
+  if (!config.rules.kidDraw) return [];
+  return config.households.filter((h) => h.adults.length > 0 && !h.skipKids);
 }
 
 function householdOfAdult(config: Config): Map<string, string> {
@@ -37,14 +40,14 @@ function householdOfAdult(config: Config): Map<string, string> {
   return m;
 }
 
-/** Last year's adult matches: giverId -> recipientId. */
+/** Previous round's adult matches: giverId -> recipientId. */
 function lastAdultMatches(history: Assignment[] | null): Map<string, string> {
   const m = new Map<string, string>();
   for (const row of history ?? []) if (row.adultRecipientId) m.set(row.giverId, row.adultRecipientId);
   return m;
 }
 
-/** Last year's kid matches by (current) household: householdId -> kid ids. */
+/** Previous round's kid matches by (current) household: householdId -> kid ids. */
 function lastKidMatches(config: Config, history: Assignment[] | null): Map<string, Set<string>> {
   const hh = householdOfAdult(config);
   const m = new Map<string, Set<string>>();
@@ -58,7 +61,7 @@ function lastKidMatches(config: Config, history: Assignment[] | null): Map<strin
   return m;
 }
 
-// ---------------------------------------------------------------- adult draw
+// ---------------------------------------------------------------- main exchange
 
 /** Returns giverId -> recipientId. Throws DrawError (naming the rule) if no valid draw exists. */
 export function drawAdults(
@@ -68,13 +71,19 @@ export function drawAdults(
 ): Map<string, string> {
   const adults = listAdults(config);
   const n = adults.length;
-  if (n === 0) return new Map();
-  if (n === 1) throw new DrawError(`No valid draw: ${adults[0].name} is the only adult, so there's nobody to draw.`);
+  if (n < 2) throw new DrawError("Add at least two people to draw names.");
 
+  const { unit } = words(config);
+  const groupRule = `the same-${unit} rule`;
   const last = config.rules.noRepeat ? lastAdultMatches(history) : new Map<string, string>();
-  const baseOk = (i: number, j: number) => i !== j && adults[i].householdId !== adults[j].householdId;
+  const excluded = new Set((config.exclusions ?? []).map((e) => `${e.giverId}>${e.recipientId}`));
 
-  // Fixed matches: giver index -> recipient index. A pin overrides no-repeat, never self/spouse.
+  // Layers, loosest first: group rule, then exclusions, then fixed matches, then no-repeat.
+  const groupOk = (i: number, j: number) =>
+    i !== j && !(config.rules.sameGroup && adults[i].householdId === adults[j].householdId);
+  const baseOk = (i: number, j: number) => groupOk(i, j) && !excluded.has(`${adults[i].id}>${adults[j].id}`);
+
+  // Fixed matches: giver index -> recipient index. A pin overrides no-repeat, nothing else.
   const index = new Map(adults.map((a, i) => [a.id, i]));
   const pins = new Map<number, number>();
   const pinnedBy = new Map<number, number>();
@@ -82,9 +91,10 @@ export function drawAdults(
     const i = index.get(giverId);
     const j = index.get(recipientId);
     if (i === undefined || j === undefined) continue; // stale pin for someone who was removed
-    if (!baseOk(i, j)) {
-      throw new DrawError(`Fixed match: ${adults[i].name} can't give to ${adults[j].name}, because of the spouse rule.`);
-    }
+    const pair = `${adults[i].name} can't give to ${adults[j].name}`;
+    if (i === j) throw new DrawError(`Fixed match: ${adults[i].name} can't give to themselves.`);
+    if (!groupOk(i, j)) throw new DrawError(`Fixed match: ${pair}, because they're in the same ${unit}.`);
+    if (!baseOk(i, j)) throw new DrawError(`Fixed match: ${pair}, because of an exclusion.`);
     if (pinnedBy.has(j)) {
       throw new DrawError(
         `Fixed matches: ${adults[pinnedBy.get(j)!].name} and ${adults[i].name} are both set to give to ${adults[j].name}.`,
@@ -98,24 +108,28 @@ export function drawAdults(
   const ok = (i: number, j: number) =>
     pins.has(i) ? pins.get(i) === j : freeOk(i, j) && last.get(adults[i].id) !== adults[j].id;
 
-  // Anyone with zero options? Name them and the rule that boxed them in.
+  // Anyone with nobody to draw? Name them and the rule that boxed them in.
   for (let i = 0; i < n; i++) {
     if (adults.some((_, j) => ok(i, j))) continue;
-    const why = !adults.some((_, j) => baseOk(i, j))
-      ? "the spouse rule"
-      : !adults.some((_, j) => freeOk(i, j))
-        ? "the fixed matches plus the spouse rule"
-        : "the no-repeat rule plus the spouse rule";
-    throw new DrawError(`No valid draw: ${why} leaves ${adults[i].name} no options.`);
+    const why = !adults.some((_, j) => groupOk(i, j))
+      ? groupRule
+      : !adults.some((_, j) => baseOk(i, j))
+        ? "the exclusions"
+        : !adults.some((_, j) => freeOk(i, j))
+          ? "the fixed matches"
+          : "the no-repeat rule";
+    throw new DrawError(`No valid draw: ${why} leaves ${adults[i].name} no one to draw.`);
   }
   // Anyone nobody can draw?
   for (let j = 0; j < n; j++) {
     if (adults.some((_, i) => ok(i, j))) continue;
-    const why = !adults.some((_, i) => baseOk(i, j))
-      ? "the spouse rule"
-      : !adults.some((_, i) => !pins.has(i) && baseOk(i, j))
-        ? "the fixed matches plus the spouse rule"
-        : "the no-repeat rule plus the spouse rule";
+    const why = !adults.some((_, i) => groupOk(i, j))
+      ? groupRule
+      : !adults.some((_, i) => baseOk(i, j))
+        ? "the exclusions"
+        : !adults.some((_, i) => !pins.has(i) && baseOk(i, j))
+          ? "the fixed matches"
+          : "the no-repeat rule";
     throw new DrawError(`No valid draw: ${why} means nobody can draw ${adults[j].name}.`);
   }
 
@@ -129,17 +143,20 @@ export function drawAdults(
   // Very tight constraints: fall back to randomized backtracking, which also proves impossibility.
   const perm = backtrackPermutation(n, ok, rng);
   if (perm) return toMap(adults, perm);
+
+  // Impossible. Peel the layers back to find which one did it.
   const pinOk = (i: number, j: number) => (pins.has(i) ? pins.get(i) === j : freeOk(i, j));
   if (config.rules.noRepeat && backtrackPermutation(n, pinOk, rng)) {
-    throw new DrawError(
-      "No valid draw: the no-repeat rule plus the spouse rule leaves no way to pair everyone up. Try turning off no-repeat.",
-    );
+    throw new DrawError("No valid draw: the no-repeat rule leaves no way to pair everyone up. Try turning it off.");
   }
   if (pins.size > 0 && backtrackPermutation(n, baseOk, rng)) {
     throw new DrawError("No valid draw: the fixed matches leave no way to pair everyone else up. Try removing one.");
   }
+  if (excluded.size > 0 && backtrackPermutation(n, groupOk, rng)) {
+    throw new DrawError("No valid draw: the exclusions leave no way to pair everyone up. Try removing one.");
+  }
   throw new DrawError(
-    "No valid draw: the spouse rule leaves no way to pair everyone up. One household has more than half the adults.",
+    `No valid draw: ${groupRule} leaves no way to pair everyone up. One ${unit} has more than half the people.`,
   );
 }
 
@@ -180,7 +197,7 @@ function kidPlan(kidCount: number, giverCount: number): KidPlan {
 
 /**
  * Returns householdId -> kid ids. Every giver gets floor(K/G) or ceil(K/G) kids, so
- * nobody gets 3 before everyone has 2, and when kids < couples, random couples sit out.
+ * nobody gets 3 before everyone has 2, and when kids < givers, random givers sit out.
  */
 export function drawKids(
   config: Config,
@@ -191,7 +208,8 @@ export function drawKids(
   const kids = listDrawnKids(config);
   const result = new Map<string, string[]>(givers.map((g) => [g.id, []]));
   if (kids.length === 0) return result;
-  if (givers.length === 0) throw new DrawError("No valid draw: there are kids in the draw but no households to draw them.");
+  const { units } = words(config);
+  if (givers.length === 0) throw new DrawError(`No valid draw: there are kids in the draw but no ${units} to draw them.`);
 
   const last = config.rules.noRepeat ? lastKidMatches(config, history) : new Map<string, Set<string>>();
   const ownOk = (g: Household, k: KidEntry) => !(config.rules.ownKids && k.householdId === g.id);
@@ -202,19 +220,20 @@ export function drawKids(
     const h = config.households.find((x) => x.id === householdId);
     const kid = config.households.flatMap((x) => x.kids.map((k) => ({ ...k, householdId: x.id }))).find((k) => k.id === kidId);
     if (!h || !kid) continue; // stale pin
-    if (kid.optedOut) throw new DrawError(`Fixed match: ${kid.name} is sitting out this year, so ${h.name} can't cover them.`);
+    if (kid.optedOut) throw new DrawError(`Fixed match: ${kid.name} is sitting out, so ${h.name} can't cover them.`);
     if (!givers.some((g) => g.id === h.id)) throw new DrawError(`Fixed match: ${h.name} is sitting out the kid draw.`);
     if (!ownOk(h, kid)) throw new DrawError(`Fixed match: ${h.name} can't cover their own kid, ${kid.name}.`);
     const other = kidPins.get(kid.id);
     if (other) {
-      const otherName = config.households.find((x) => x.id === other)?.name ?? "Another household";
+      const otherName = config.households.find((x) => x.id === other)?.name ?? "Someone else";
       throw new DrawError(`Fixed matches: ${otherName} and ${h.name} are both set to cover ${kid.name}.`);
     }
     kidPins.set(kid.id, h.id);
   }
 
   const freeOk = (g: Household, k: KidEntry) => (kidPins.has(k.id) ? kidPins.get(k.id) === g.id : ownOk(g, k));
-  const ok = (g: Household, k: KidEntry) => (kidPins.has(k.id) ? kidPins.get(k.id) === g.id : ownOk(g, k) && !last.get(g.id)?.has(k.id));
+  const ok = (g: Household, k: KidEntry) =>
+    kidPins.has(k.id) ? kidPins.get(k.id) === g.id : ownOk(g, k) && !last.get(g.id)?.has(k.id);
   const plan = kidPlan(kids.length, givers.length);
 
   // A giver that must take a kid but has none it's allowed to take.
@@ -232,7 +251,7 @@ export function drawKids(
   for (const k of kids) {
     if (!givers.some((g) => ok(g, k))) {
       const why = givers.some((g) => ownOk(g, k)) ? "the no-repeat rule" : "the own-kids rule";
-      throw new DrawError(`No valid draw: ${why} means no household can draw ${k.name}.`);
+      throw new DrawError(`No valid draw: ${why} means nobody can draw ${k.name}.`);
     }
   }
 
@@ -253,9 +272,7 @@ export function drawKids(
   const found = backtrackKids(givers, kids, plan, ok, rng);
   if (found) return found;
   if (config.rules.noRepeat && backtrackKids(givers, kids, plan, freeOk, rng)) {
-    throw new DrawError(
-      "No valid draw: the no-repeat rule plus the own-kids rule leaves no way to share out the kids. Try turning off no-repeat.",
-    );
+    throw new DrawError("No valid draw: the no-repeat rule leaves no way to share out the kids. Try turning it off.");
   }
   if (kidPins.size > 0 && backtrackKids(givers, kids, plan, ownOk, rng)) {
     throw new DrawError("No valid draw: the fixed kid matches leave no way to share out the other kids evenly. Try removing one.");
@@ -300,7 +317,7 @@ function backtrackKids(
 
 // ---------------------------------------------------------------- full draw + ready check
 
-/** Runs both draws. One row per adult; both adults in a household share the household's kids. */
+/** Runs both draws. One row per giver; everyone in a group shares the group's kids. */
 export function runDraw(config: Config, history: Assignment[] | null, rng: Rng = randomInt): Assignment[] {
   const adultMatches = drawAdults(config, history, rng);
   const kidMatches = drawKids(config, history, rng);
@@ -325,23 +342,25 @@ export function readyCheck(config: Config, history: Assignment[] | null): ReadyS
     return { ...base, ok: false, level: "error", message };
   }
 
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const { unit, units } = words(config);
+  const some = (n: number, one: string, many: string) => `${n} ${n === 1 ? `${unit} ${one}` : `${units} ${many}`}`;
   let level: ReadyStatus["level"] = "info";
   let message: string;
-  if (kidCount === 0) message = "No kids in the draw this year. Adults only.";
-  else if (kidCount === giverCount) {
+  if (!config.rules.kidDraw || kidCount === 0) {
     level = "ok";
-    message = "Every couple draws exactly one kid.";
+    message = config.rules.kidDraw ? "No kids in the draw. Everyone draws one name." : "Everyone draws one name.";
+  } else if (kidCount === giverCount) {
+    level = "ok";
+    message = `Every ${unit} draws exactly one kid.`;
   } else if (kidCount > giverCount) {
     const plan = kidPlan(kidCount, giverCount);
     const more = plan.ceil === 2 ? "two kids" : `${plan.ceil} kids`;
     message =
       plan.extra === 0
-        ? `${kidCount} kids and ${giverCount} couples, so every couple draws ${plan.floor} kids.`
-        : `${kidCount} kids and ${giverCount} couples, so ${plural(plan.extra, "couple takes", "couples take")} ${more}. Picked at random.`;
+        ? `${kidCount} kids and ${giverCount} ${units}, so every ${unit} draws ${plan.floor} kids.`
+        : `${kidCount} kids and ${giverCount} ${units}, so ${some(plan.extra, "takes", "take")} ${more}. Picked at random.`;
   } else {
-    const out = giverCount - kidCount;
-    message = `${kidCount} kids and ${giverCount} couples, so ${plural(out, "couple sits", "couples sit")} out the kid draw. Picked at random.`;
+    message = `${kidCount} kids and ${giverCount} ${units}, so ${some(giverCount - kidCount, "sits", "sit")} out the kid draw. Picked at random.`;
   }
   return { ...base, ok: true, level, message };
 }
