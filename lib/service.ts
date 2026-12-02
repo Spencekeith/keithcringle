@@ -64,6 +64,8 @@ function str(v: unknown, max: number): string {
  * address the organizer happens to be browsing. PUBLIC_BASE_URL overrides (e.g. a custom domain).
  */
 export function publicBaseUrl(): string | null {
+  // On a preview, the production domain runs different code, so use the address being browsed.
+  if (process.env.VERCEL_ENV === "preview") return null;
   const explicit = process.env.PUBLIC_BASE_URL?.trim();
   const host = explicit || process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
   if (!host) return null;
